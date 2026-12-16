@@ -5,6 +5,7 @@
     python3 .claude/standards/check_docs.py          # 검사만
     python3 .claude/standards/check_docs.py --fix    # 목차 자동 생성·갱신 후 검사
     python3 .claude/standards/check_docs.py PATH     # 다른 폴더 검사
+    python3 .claude/standards/check_docs.py --words  # 단어 규칙을 화면 문구·코드까지 검사
 
 필요 환경: Python 3.8+ (표준 라이브러리만 사용, 설치할 패키지 없음)
 종료 코드: 0 = 통과, 1 = 오류 있음
@@ -196,10 +197,39 @@ def check_skill(abspath: Path, path: Path, lines: list[str], errors: list[str], 
             errors.append(f"{path}: 참조 파일 {ref.name}이(가) 다른 문서를 다시 참조함 (1단계만 허용)")
 
 
+# 단어 규칙 (SKILL_RULES.md 2장): 서비스 문구에 '사람·인간·휴먼' 금지 → [경고] (종료 코드에 영향 없음)
+BANNED_WORDS_RE = re.compile(r"사람|인간|휴먼")
+WORD_EXCEPTION_MARK = "단어규칙:예외"
+WORD_RULE_FILES = {"SKILL_RULES.md", "check_docs.py"}
+WORD_CODE_EXTS = {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".vue", ".svelte", ".astro",
+                  ".html", ".json", ".yaml", ".yml", ".txt", ".md"}
+WORD_SKIP_FILES = {"package-lock.json", "pnpm-lock.yaml", "yarn.lock"}
+
+
+def iter_word_files(root: Path):
+    for path in sorted(root.rglob("*")):
+        if any(part in SKIP_DIRS for part in path.relative_to(root).parts):
+            continue
+        if path.is_file() and path.suffix.lower() in WORD_CODE_EXTS and path.name not in WORD_SKIP_FILES:
+            yield path
+
+
+def check_words(path: Path, rel: Path, warns: list[str]) -> None:
+    if path.name in WORD_RULE_FILES:
+        return
+    for i, line in enumerate(read_lines(path), 1):
+        if WORD_EXCEPTION_MARK in line:
+            continue
+        m = BANNED_WORDS_RE.search(line)
+        if m:
+            warns.append(f"{rel}:{i}: '{m.group(0)}' — 서비스 문구는 담당자·승인자 / 고객님·사용자님 (SKILL_RULES 2장): {line.strip()[:60]}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("root", nargs="?", default=".")
     ap.add_argument("--fix", action="store_true", help="목차 자동 생성·갱신")
+    ap.add_argument("--words", action="store_true", help="단어 규칙을 화면 문구·코드 파일까지 검사")
     args = ap.parse_args()
     root = Path(args.root).resolve()
 
@@ -218,6 +248,11 @@ def main() -> int:
         check_toc(rel, lines, errors)
         if path.name == "SKILL.md":
             check_skill(path, rel, lines, errors, warns)
+        if not args.words:
+            check_words(path, rel, warns)
+    if args.words:
+        for path in iter_word_files(root):
+            check_words(path, path.relative_to(root), warns)
 
     for w in warns:
         print(f"[경고] {w}")
